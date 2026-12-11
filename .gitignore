@@ -1,0 +1,12 @@
+*.pcap
+*.pcapng
+*.cap
+*.pcap.gz
+*.pcapng.gz
+*.env
+.env.*
+*.log
+__pycache__/
+*.py[cod]
+.venv/
+.DS_Store
