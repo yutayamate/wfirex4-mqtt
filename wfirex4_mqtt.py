@@ -6,6 +6,8 @@ import json
 import os
 import signal
 import socket
+import ssl
+import sys
 import struct
 import time
 from datetime import datetime, timezone
@@ -60,7 +62,7 @@ def read_sensor(host, port, timeout):
     }
 
 
-def publish(host, port, topic, message, timeout, client_id, username, password):
+def publish(host, port, topic, message, timeout, client_id, username, password, tls_context=None):
     connect_flags = 0x02
     credentials = b""
     if username is not None:
@@ -76,14 +78,16 @@ def publish(host, port, topic, message, timeout, client_id, username, password):
         + mqtt_string(client_id)
         + credentials
     )
-    with socket.create_connection((host, port), timeout=timeout) as connection:
-        connection.settimeout(timeout)
-        connection.sendall(b"\x10" + mqtt_length(len(connect_body)) + connect_body)
-        if read_exact(connection, 4) != b"\x20\x02\x00\x00":
-            raise ConnectionError("MQTT broker rejected the connection")
-        publish_body = mqtt_string(topic) + message.encode("utf-8")
-        connection.sendall(b"\x30" + mqtt_length(len(publish_body)) + publish_body)
-        connection.sendall(b"\xe0\x00")
+    with socket.create_connection((host, port), timeout=timeout) as raw_connection:
+        with (tls_context.wrap_socket(raw_connection, server_hostname=host)
+              if tls_context is not None else raw_connection) as connection:
+            connection.settimeout(timeout)
+            connection.sendall(b"\x10" + mqtt_length(len(connect_body)) + connect_body)
+            if read_exact(connection, 4) != b"\x20\x02\x00\x00":
+                raise ConnectionError("MQTT broker rejected the connection")
+            publish_body = mqtt_string(topic) + message.encode("utf-8")
+            connection.sendall(b"\x30" + mqtt_length(len(publish_body)) + publish_body)
+            connection.sendall(b"\xe0\x00")
 
 
 def main():
@@ -91,7 +95,10 @@ def main():
     parser.add_argument("--device-host", required=True, help="RS-WFIREX4 IP address or hostname")
     parser.add_argument("--device-port", type=int, default=60001)
     parser.add_argument("--mqtt-host", default="localhost")
-    parser.add_argument("--mqtt-port", type=int, default=1883)
+    parser.add_argument("--mqtt-port", type=int, help="Broker port (default: 1883, or 8883 with TLS)")
+    parser.add_argument("--mqtt-tls", action="store_true", help="Enable MQTT over TLS")
+    parser.add_argument("--mqtt-ca", help="PEM certificate or CA bundle for broker verification")
+    parser.add_argument("--mqtt-insecure", action="store_true", help="Disable TLS certificate and hostname verification (unsafe)")
     parser.add_argument("--topic", default="sensor/wfirex4/home_metrics")
     parser.add_argument("--mqtt-client-id", default=f"wfirex4-{socket.gethostname()}"[:23])
     parser.add_argument("--mqtt-username", default=os.environ.get("WFIREX4_MQTT_USERNAME"))
@@ -103,6 +110,26 @@ def main():
         parser.error("--interval and --timeout must be positive")
     if args.mqtt_password is not None and args.mqtt_username is None:
         parser.error("--mqtt-password requires --mqtt-username")
+
+    if args.mqtt_ca and args.mqtt_insecure:
+        parser.error("--mqtt-ca and --mqtt-insecure are mutually exclusive")
+    if (args.mqtt_ca or args.mqtt_insecure) and not args.mqtt_tls:
+        parser.error("--mqtt-ca and --mqtt-insecure require --mqtt-tls")
+    if args.mqtt_port is None:
+        args.mqtt_port = 8883 if args.mqtt_tls else 1883
+    tls_context = None
+    if args.mqtt_tls:
+        try:
+            tls_context = ssl.create_default_context()
+            tls_context.minimum_version = ssl.TLSVersion.TLSv1_2
+            if args.mqtt_ca:
+                tls_context.load_verify_locations(cafile=args.mqtt_ca)
+            if args.mqtt_insecure:
+                tls_context.check_hostname = False
+                tls_context.verify_mode = ssl.CERT_NONE
+                print("Warning: MQTT TLS certificate verification is disabled", file=sys.stderr)
+        except (OSError, ValueError) as error:
+            parser.error(f"MQTT TLS configuration failed: {error}")
 
     def stop(*_):
         global STOP
@@ -118,6 +145,7 @@ def main():
             publish(
                 args.mqtt_host, args.mqtt_port, args.topic, message, args.timeout,
                 args.mqtt_client_id, args.mqtt_username, args.mqtt_password,
+                tls_context=tls_context,
             )
             print(message, flush=True)
         except (OSError, ValueError, ConnectionError) as error:
