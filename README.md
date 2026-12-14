@@ -12,14 +12,17 @@ Run the script on a machine that can reach the RS-WFIREX4 and the MQTT broker. R
 python3 wfirex4_mqtt.py --device-host 192.168.1.50 --mqtt-host 192.168.1.10
 ```
 
-For broker authentication, set `WFIREX4_MQTT_USERNAME` and `WFIREX4_MQTT_PASSWORD` in the process environment. The corresponding CLI arguments override these values. Prefer the environment for passwords to keep them out of shell history and process arguments. Both the device connection and MQTT use plaintext TCP. Use them on a trusted network or over a VPN.
+For broker authentication, set `WFIREX4_MQTT_USERNAME` and `WFIREX4_MQTT_PASSWORD` in the process environment. The corresponding CLI arguments override these values. Prefer the environment for passwords to keep them out of shell history and process arguments. The device connection remains plaintext TCP. MQTT uses plaintext by default; enable TLS for untrusted networks.
 
 | Option | Default |
 | --- | --- |
 | `--device-host` | Required. Set to the device IP address or hostname. |
 | `--device-port` | `60001` |
 | `--mqtt-host` | `localhost` |
-| `--mqtt-port` | `1883` |
+| `--mqtt-port` | `1883` (plaintext), `8883` (TLS) |
+| `--mqtt-tls` | Disabled; enable TLS 1.2 or newer |
+| `--mqtt-ca` | System trust store; optionally specify a PEM CA or self-signed broker certificate |
+| `--mqtt-insecure` | Disabled; skip certificate and hostname verification (unsafe) |
 | `--topic` | `sensor/wfirex4/home_metrics` |
 | `--mqtt-client-id` | Hostname-based ID |
 | `--mqtt-username` | `WFIREX4_MQTT_USERNAME` |
@@ -28,6 +31,22 @@ For broker authentication, set `WFIREX4_MQTT_USERNAME` and `WFIREX4_MQTT_PASSWOR
 | `--timeout` | 5 seconds |
 
 The script polls continuously until stopped.
+
+## MQTT over TLS
+
+For a broker with a publicly trusted certificate:
+
+```sh
+python3 wfirex4_mqtt.py --device-host 192.168.1.50 --mqtt-host mqtt.example.com --mqtt-tls
+```
+
+For a self-signed certificate, obtain the broker certificate through a trusted channel and supply its local PEM file:
+
+```sh
+python3 wfirex4_mqtt.py --device-host 192.168.1.50 --mqtt-host mqtt.example.com --mqtt-tls --mqtt-ca ./mosquitto.crt
+```
+
+The hostname must match the certificate. The port defaults to 8883 when TLS is enabled. For temporary troubleshooting only, use `--mqtt-tls --mqtt-insecure` instead of `--mqtt-ca`. This disables both certificate and hostname checks and exposes credentials and readings to active man-in-the-middle attacks. There is no automatic fallback to plaintext. TLS uses Python's standard-library `ssl` module; no third-party packages are required.
 
 ## MQTT payload
 
